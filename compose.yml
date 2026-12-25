@@ -1,0 +1,19 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+  # Cổng vào duy nhất: HTTPS và mật khẩu
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?thiếu DOMAIN trong .env}
+      APP_USER: ${APP_USER:?thiếu APP_USER trong .env}
+      APP_PASSWORD_HASH: ${APP_PASSWORD_HASH:?thiếu APP_PASSWORD_HASH trong .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+volumes:
+  caddy_data:

@@ -1,0 +1,87 @@
+"""Chạy: .venv/bin/python -m unittest"""
+import unittest
+from datetime import datetime
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from openpyxl import Workbook, load_workbook
+from streamlit.testing.v1 import AppTest
+
+import core
+import doi_soat
+
+RAW = "  Lý  do GỐC -> <18T\nDÒNG 2 "  # khoảng trắng, xuống dòng phải được giữ nguyên
+
+
+def xlsx(rows):
+    wb = Workbook()
+    for row in rows:
+        wb.active.append(row)
+    buffer = BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def order(i, name="Khách"):
+    return [datetime(2026, 12, 25, 9), f"ORD{i}", i, "Cancelled", name, "UPay", 100, "BHYT",
+            datetime(2026, 12, 25, 15), "DT"]
+
+
+REC = {
+    "rec_vifo": xlsx([doi_soat.VIFO_COLUMNS, order(1, " lê THỊ a "), order(2), order(3), order(4), order(2)]),
+    "rec_PVI": xlsx([[], ["DANH SÁCH"], ["Mã tờ khai", "Lý do hủy"], [1, RAW], ["3", "lý do D"]]),
+    "rec_QTS": xlsx([["GHI CHÚ", "Mã tờ khai", "Ghi chú", "Lý do huỷ"],
+                     ["lý do B", 1, "khác", ""], ["bỏ", 2, "", "lý do C"], ["", 2, "", "lý do E"]]),
+}
+
+
+def run_it(**kw):
+    return doi_soat.reconcile(*([(k + ".xlsx", REC[k])] for k in REC), **kw)
+
+
+class ReconcileTest(unittest.TestCase):
+    def test_values_are_copied_verbatim(self):
+        result = run_it()
+        self.assertEqual([r[:10] for r in result.matched], [order(1, " lê THỊ a "), order(2), order(3)])
+        self.assertEqual([r[10:] for r in result.matched],
+                         [[RAW, None], [None, "lý do C; lý do E"], ["lý do D", None]])
+        self.assertEqual([r[2] for r in result.unmatched], [4])
+        self.assertEqual(result.no_reason, ["1 (QTS)"])
+        self.assertEqual(len(result.notes), 2)  # dòng vifo lặp, mã có nhiều lý do
+        ws = load_workbook(BytesIO(doi_soat.export(result.matched))).active
+        self.assertEqual([[c.value for c in row] for row in ws["A3:L5"]], result.matched)
+
+    def test_layout(self):
+        rows = run_it().matched
+        rows[2][10] = "=x"
+        ws = load_workbook(BytesIO(doi_soat.export(rows))).active
+        self.assertEqual([c.value for c in ws[2]], doi_soat.HEADERS)
+        self.assertEqual(ws.title, "hủy đơn 25.12.2026")
+        self.assertEqual((ws["F6"].value, ws["F6"].font.b, ws["F4"].value, ws["F4"].font.b),
+                         ("TỔNG ", True, "UPay", False))
+        self.assertEqual(ws["G6"].value, "=SUM(G3:G5)")
+        self.assertEqual(ws["K5"].data_type, "s")
+
+    def test_note_column_only_when_asked(self):
+        self.assertEqual(run_it(use_note=True).matched[0][11], "lý do B")
+
+    def test_wrong_file(self):
+        with self.assertRaisesRegex(ValueError, "Provider Order Number"):
+            doi_soat.reconcile([("x.xlsx", REC["rec_PVI"])], [], [])
+
+    def test_uncached_formula_is_reported(self):
+        self.assertEqual(core.load_sheets("a.xlsx", xlsx([["A"], ["=1+1"]]))["Sheet"].missing_formulas, 1)
+
+    def test_app(self):
+        def uploader(label, key=None, **_):
+            return [SimpleNamespace(name=key + ".xlsx", getvalue=lambda: REC[key])]
+        with patch("streamlit.file_uploader", uploader):
+            app = AppTest.from_file("app.py", default_timeout=30).run()
+        self.assertFalse(app.exception)
+        self.assertEqual([m.value for m in app.metric], ["4", "2", "2", "1"])
+        self.assertEqual(list(app.dataframe[0].value["Lí Do PVI"]), [RAW, "", "lý do D"])
+
+
+if __name__ == "__main__":
+    unittest.main()
