@@ -20,7 +20,7 @@ def show_table(df):
 def main():
     st.title("Đối soát đơn huỷ")
     st.caption("Tìm các đơn vifo có Provider Order Number trùng với Mã tờ khai trong file PVI và QTS, "
-               "rồi lấy lý do huỷ của từng bên.")
+               "rồi lấy lý do huỷ.")
     boxes = st.columns(3)
     uploads = {}
     for box, name in zip(boxes, ["vifo", "PVI", "QTS"]):
@@ -56,8 +56,8 @@ def main():
 
     if result.matched:
         preview = pd.DataFrame(result.matched, columns=doi_soat.HEADERS, dtype=object)
-        show_table(preview[["Mã tờ khai PVI", "Họ Và Tên Khách Hàng", "Giá", "Lí Do PVI", "Lí Do QTS"]])
-        st.caption("Bảng trên chỉ hiện các cột chính, file Excel có đủ 12 cột.")
+        show_table(preview[["Mã tờ khai PVI", "Họ Và Tên Khách Hàng", "Giá", "Lý do huỷ"]])
+        st.caption("Bảng trên chỉ hiện các cột chính, file Excel có đủ 11 cột.")
         filename = st.text_input("Tên file xuất ra", "ket-qua-doi-soat").strip() or "ket-qua-doi-soat"
         st.download_button("Tải file Excel", doi_soat.export(result.matched), f"{filename}.xlsx",
                            XLSX_MIME, type="primary")

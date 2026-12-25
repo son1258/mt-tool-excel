@@ -34,8 +34,7 @@ COLUMNS = [
     ("Product name", "Sản Phẩm"),
     ("Last Status Date", "Ngày hủy tờ khai"),
     ("Mã điểm thu", "Mã điểm thu"),
-    (None, "Lí Do PVI"),
-    (None, "Lí Do QTS"),
+    (None, "Lý do huỷ"),
 ]
 HEADERS = [c[1] for c in COLUMNS]
 VIFO_COLUMNS = [c[0] for c in COLUMNS if c[0]]
@@ -43,7 +42,7 @@ VIFO_COLUMNS = [c[0] for c in COLUMNS if c[0]]
 
 @dataclass
 class Result:
-    matched: list     # các dòng xuất ra, đủ 12 cột
+    matched: list     # các dòng xuất ra, đủ 11 cột
     unmatched: list   # đơn vifo không có trong PVI/QTS, 10 cột đầu
     hits: dict        # {"PVI": số đơn trùng, "QTS": ...}
     totals: dict      # {"PVI": số mã tờ khai trong file, "QTS": ...}
@@ -148,11 +147,13 @@ def reconcile(vifo, pvi, qts, use_note=False):
         if not any(key in s for s in sources.values()):
             unmatched.append(order)
             continue
-        matched.append(order + [combine(s.get(key, [])) for s in sources.values()])
-        for name, source in sources.items():
-            if len(source.get(key, [])) > 1:
-                notes.append(f"Mã tờ khai {key} có nhiều lý do khác nhau trong file {name}, đã ghi đủ.")
-        no_reason += [f"{key} ({n})" for n, s in sources.items() if key in s and not s[key]]
+        # Cùng một lý do ở cả hai bên thì ghi một lần
+        reasons = list(dict.fromkeys(r for s in sources.values() for r in s.get(key, [])))
+        if len(reasons) > 1:
+            notes.append(f"Mã tờ khai {key} có nhiều lý do khác nhau, đã ghi đủ, ngăn cách bằng dấu “;”.")
+        if not reasons:
+            no_reason.append(key)
+        matched.append(order + [combine(reasons)])
     hits = {n: sum(code(o[2]) in s for o in orders) for n, s in sources.items()}
     return Result(matched, unmatched, hits, {n: len(s) for n, s in sources.items()}, no_reason, notes)
 

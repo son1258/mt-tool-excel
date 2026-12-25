@@ -47,12 +47,12 @@ class ReconcileTest(unittest.TestCase):
         result = run_it()
         self.assertEqual([r[:10] for r in result.matched], [order(1, " lê THỊ a "), order(2), order(3)])
         self.assertEqual([r[10:] for r in result.matched],
-                         [[RAW, None], [None, "lý do C; lý do E"], ["lý do D", None]])
+                         [[RAW], ["lý do C; lý do E"], ["lý do D"]])
         self.assertEqual([r[2] for r in result.unmatched], [4])
-        self.assertEqual(result.no_reason, ["1 (QTS)"])
+        self.assertEqual(result.no_reason, [])
         self.assertEqual(len(result.notes), 2)  # dòng vifo lặp, mã có nhiều lý do
         ws = load_workbook(BytesIO(doi_soat.export(result.matched))).active
-        self.assertEqual([[c.value for c in row] for row in ws["A3:L5"]], result.matched)
+        self.assertEqual([[c.value for c in row] for row in ws["A3:K5"]], result.matched)
 
     def test_layout(self):
         rows = run_it().matched
@@ -66,7 +66,13 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(ws["K5"].data_type, "s")
 
     def test_note_column_only_when_asked(self):
-        self.assertEqual(run_it(use_note=True).matched[0][11], "lý do B")
+        self.assertEqual(run_it(use_note=True).matched[0][10], RAW + "; lý do B")
+
+    def test_reason_missing_or_same_in_both(self):
+        both = [("a.xlsx", xlsx([["Mã tờ khai", "Lý do hủy"], [1, "trùng"], [2, None]]))]
+        result = doi_soat.reconcile([("v.xlsx", REC["rec_vifo"])], both, both)
+        self.assertEqual([r[10] for r in result.matched], ["trùng", None])
+        self.assertEqual(result.no_reason, ["2"])
 
     def test_wrong_file(self):
         with self.assertRaisesRegex(ValueError, "Provider Order Number"):
@@ -82,7 +88,7 @@ class ReconcileTest(unittest.TestCase):
             app = AppTest.from_file("app.py", default_timeout=30).run()
         self.assertFalse(app.exception)
         self.assertEqual([m.value for m in app.metric], ["4", "2", "2", "1"])
-        self.assertEqual(list(app.dataframe[0].value["Lí Do PVI"]), [RAW, "", "lý do D"])
+        self.assertEqual(list(app.dataframe[0].value["Lý do huỷ"]), [RAW, "lý do C; lý do E", "lý do D"])
 
 
 class LoginTest(unittest.TestCase):
