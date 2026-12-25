@@ -2,5 +2,7 @@
 !requirements.txt
 !app.py
 !core.py
+!auth.py
+!.streamlit/config.toml
 !doi_soat.py
 !mau-doi-soat.xlsx

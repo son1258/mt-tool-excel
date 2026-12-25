@@ -1,4 +1,5 @@
 """Chạy: .venv/bin/python -m unittest"""
+import threading
 import unittest
 from datetime import datetime
 from io import BytesIO
@@ -8,6 +9,7 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 from streamlit.testing.v1 import AppTest
 
+import auth
 import core
 import doi_soat
 
@@ -76,11 +78,52 @@ class ReconcileTest(unittest.TestCase):
     def test_app(self):
         def uploader(label, key=None, **_):
             return [SimpleNamespace(name=key + ".xlsx", getvalue=lambda: REC[key])]
-        with patch("streamlit.file_uploader", uploader):
+        with patch("streamlit.file_uploader", uploader), patch.dict("os.environ", APP_LOCAL="1"):
             app = AppTest.from_file("app.py", default_timeout=30).run()
         self.assertFalse(app.exception)
         self.assertEqual([m.value for m in app.metric], ["4", "2", "2", "1"])
         self.assertEqual(list(app.dataframe[0].value["Lí Do PVI"]), [RAW, "", "lý do D"])
+
+
+class LoginTest(unittest.TestCase):
+    PASSWORD = "mat-khau-dai-de-test"
+
+    def app(self, password=None):
+        env = patch.dict("os.environ", APP_LOCAL="")
+        env.start()
+        self.addCleanup(env.stop)
+        app = AppTest.from_file("app.py", default_timeout=30)
+        if password is not None:
+            app.secrets["APP_PASSWORD"] = password
+        return app.run()
+
+    def assertClosed(self, app):
+        self.assertFalse(app.exception)
+        self.assertFalse(app.title)
+        self.assertFalse(app.session_state["logged_in"] if "logged_in" in app.session_state else False)
+
+    def test_closed_without_or_with_short_password(self):
+        for password in (None, "", "ngan"):
+            app = self.app(password)
+            self.assertClosed(app)
+            self.assertFalse(app.text_input)
+
+    def test_login(self):
+        app = self.app(self.PASSWORD)
+        self.assertClosed(app)
+        app.text_input[0].set_value("sai")
+        app.button[0].click().run()
+        self.assertClosed(app)
+        app.text_input[0].set_value(self.PASSWORD)
+        app.button[0].click().run()
+        self.assertEqual(app.title[0].value, "Đối soát đơn huỷ")
+
+    def test_lockout(self):
+        state = {"lock": threading.Lock(), "failures": 0, "until": 0.0}
+        for _ in range(auth.MAX_FAILURES):
+            self.assertEqual(auth.check("sai", "đúng", state, 100), "wrong")
+        self.assertEqual(auth.check("đúng", "đúng", state, 101), "locked")
+        self.assertEqual(auth.check("đúng", "đúng", state, 100 + auth.LOCK_SECONDS), "ok")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import pandas as pd
 import streamlit as st
 
+import auth
 import doi_soat
 
 st.set_page_config(page_title="Đối soát đơn huỷ", page_icon="📗", layout="wide")
@@ -67,4 +68,5 @@ def main():
             show_table(pd.DataFrame(result.unmatched, columns=doi_soat.HEADERS[:10], dtype=object))
 
 
+auth.require_login()
 main()

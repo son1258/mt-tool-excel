@@ -31,6 +31,8 @@ fi
 
 # 4. Chạy app
 echo "▶ Mở app tại http://localhost:$PORT  (Ctrl+C để dừng)"
+# Chỉ mở trên localhost nên không cần mật khẩu
+export APP_LOCAL=1
 exec "$VENV/bin/python" -m streamlit run app.py \
   --server.port "$PORT" \
   --server.address localhost \
