@@ -66,6 +66,9 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(ws.title, "hủy đơn 25.12.2026")
         self.assertEqual((ws["F6"].value, ws["F6"].font.b, ws["F4"].value, ws["F4"].font.b),
                          ("TỔNG ", True, "UPay", False))
+        # Cả ô trống cũng phải được tô, xen kẽ từng dòng
+        self.assertEqual([{c.fill.fgColor.rgb if c.fill.fill_type else None for c in ws[r]} for r in (3, 4, 5)],
+                         [{"FFDDEBF7"}, {None}, {"FFDDEBF7"}])
         self.assertEqual(ws["G6"].value, "=SUM(G3:G5)")
         self.assertEqual(ws["K5"].data_type, "s")
 

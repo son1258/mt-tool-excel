@@ -15,12 +15,16 @@ from io import BytesIO
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.styles import PatternFill
 
 import core
 
 FILES = Path(__file__).parent / "files"
 OUTPUT = FILES / "output-file" / "ket-qua-doi-soat.xlsx"
 TEMPLATE = Path(__file__).parent / "mau-doi-soat.xlsx"
+
+# Dòng dữ liệu tô xen kẽ: xanh nhạt, trắng, xanh nhạt...
+BAND_FILL = PatternFill("solid", fgColor="FFDDEBF7")
 
 # (cột vifo, tiêu đề xuất ra); tiêu đề phải khớp với dòng 2 của khuôn
 COLUMNS = [
@@ -186,6 +190,8 @@ def export(rows):
         for col, value in enumerate(row, 1):
             cell = ws.cell(r, col, value)
             cell._style = copy(row_styles[col - 1])
+            if r % 2:
+                cell.fill = BAND_FILL
             if isinstance(value, str):
                 cell.data_type = "s"  # chữ, không phải công thức
     last = len(rows) + 3
