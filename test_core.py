@@ -35,11 +35,15 @@ REC = {
     "rec_PVI": xlsx([[], ["DANH SÁCH"], ["Mã tờ khai", "Lý do hủy"], [1, RAW], ["3", "lý do D"]]),
     "rec_QTS": xlsx([["GHI CHÚ", "Mã tờ khai", "Ghi chú", "Lý do huỷ"],
                      ["lý do B", 1, "khác", ""], ["bỏ", 2, "", "lý do C"], ["", 2, "", "lý do E"]]),
+    # PVI 1 có danh sách mã lặp lại không kèm lý do ở cuối, như file thật
+    "rec_PVI 1": xlsx([["Mã tờ khai PVI", "Yêu cầu xử lí"], [1, RAW], [None, None], [1, None]]),
+    "rec_PVI 2": xlsx([["Mã tờ khai", None, "Lý do hủy"], [3, "ORD3", "lý do D"], [3, None, None]]),
 }
 
 
 def run_it(**kw):
-    return doi_soat.reconcile(*([(k + ".xlsx", REC[k])] for k in REC), **kw)
+    vifo, pvi, qts = ([(k + ".xlsx", REC[k])] for k in ("rec_vifo", "rec_PVI", "rec_QTS"))
+    return doi_soat.reconcile(vifo, {"PVI": pvi, "QTS": qts}, **kw)
 
 
 class ReconcileTest(unittest.TestCase):
@@ -70,25 +74,30 @@ class ReconcileTest(unittest.TestCase):
 
     def test_reason_missing_or_same_in_both(self):
         both = [("a.xlsx", xlsx([["Mã tờ khai", "Lý do hủy"], [1, "trùng"], [2, None]]))]
-        result = doi_soat.reconcile([("v.xlsx", REC["rec_vifo"])], both, both)
+        result = doi_soat.reconcile([("v.xlsx", REC["rec_vifo"])], {"PVI": both, "QTS": both})
         self.assertEqual([r[10] for r in result.matched], ["trùng", None])
         self.assertEqual(result.no_reason, ["2"])
 
     def test_wrong_file(self):
         with self.assertRaisesRegex(ValueError, "Provider Order Number"):
-            doi_soat.reconcile([("x.xlsx", REC["rec_PVI"])], [], [])
+            doi_soat.reconcile([("x.xlsx", REC["rec_PVI"])], {})
 
     def test_uncached_formula_is_reported(self):
         self.assertEqual(core.load_sheets("a.xlsx", xlsx([["A"], ["=1+1"]]))["Sheet"].missing_formulas, 1)
 
     def test_app(self):
         def uploader(label, key=None, **_):
-            return [SimpleNamespace(name=key + ".xlsx", getvalue=lambda: REC[key])]
+            return [SimpleNamespace(name=key + ".xlsx", getvalue=lambda: REC["rec_" + key.split("_")[-1]])]
         with patch("streamlit.file_uploader", uploader), patch.dict("os.environ", APP_LOCAL="1"):
             app = AppTest.from_file("app.py", default_timeout=30).run()
+            self.assertFalse(app.exception)
+            self.assertEqual([m.value for m in app.metric], ["4", "2", "2", "1"])
+            self.assertEqual(list(app.dataframe[0].value["Lý do huỷ"]), [RAW, "lý do C; lý do E", "lý do D"])
+            app.radio[0].set_value("vifo + PVI 1 + PVI 2").run()
         self.assertFalse(app.exception)
-        self.assertEqual([m.value for m in app.metric], ["4", "2", "2", "1"])
-        self.assertEqual(list(app.dataframe[0].value["Lý do huỷ"]), [RAW, "lý do C; lý do E", "lý do D"])
+        self.assertEqual([m.value for m in app.metric], ["4", "1", "1", "2"])
+        self.assertEqual(list(app.dataframe[0].value["Lý do huỷ"]), [RAW, "lý do D"])
+        self.assertFalse(app.warning[1:])  # chỉ có cảnh báo dòng vifo lặp
 
 
 class LoginTest(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""Đối soát đơn huỷ: vifo ("Provider Order Number") với file PVI và QTS ("Mã tờ khai").
+"""Đối soát đơn huỷ: vifo ("Provider Order Number") với file PVI, QTS ("Mã tờ khai").
 
 Nguyên tắc: chỉ tìm và chép đúng giá trị từ file gốc, không sửa nội dung. Việc chuẩn hoá
 (text, code, label) chỉ dùng để so khớp mã và tên cột, không ghi vào file kết quả.
@@ -37,6 +37,9 @@ COLUMNS = [
     (None, "Lý do huỷ"),
 ]
 HEADERS = [c[1] for c in COLUMNS]
+# Tên cột có thể gặp trong file PVI/QTS, xếp theo thứ tự ưu tiên
+ID_NAMES = ["Mã tờ khai PVI", "Mã tờ khai"]
+REASON_NAMES = ["Lý do hủy", "Yêu cầu xử lí", "Yêu cầu xử lý"]
 VIFO_COLUMNS = [c[0] for c in COLUMNS if c[0]]
 
 
@@ -44,8 +47,7 @@ VIFO_COLUMNS = [c[0] for c in COLUMNS if c[0]]
 class Result:
     matched: list     # các dòng xuất ra, đủ 11 cột
     unmatched: list   # đơn vifo không có trong PVI/QTS, 10 cột đầu
-    hits: dict        # {"PVI": số đơn trùng, "QTS": ...}
-    totals: dict      # {"PVI": số mã tờ khai trong file, "QTS": ...}
+    hits: dict        # {tên nguồn: số đơn trùng}
     no_reason: list   # mã tờ khai trùng nhưng file nguồn không ghi lý do
     notes: list
 
@@ -65,15 +67,22 @@ def label(value):
     return text(value).replace("uỷ", "ủy").casefold()
 
 
+def find(header, names):
+    """Vị trí các cột có tên trong names, theo thứ tự ưu tiên của names."""
+    labels = [label(v) for v in header]
+    return [i for name in names for i, v in enumerate(labels) if v == label(name)]
+
+
 def tables(files, required, notes):
-    """Các (tiêu đề, dòng dữ liệu) trong files [(tên, bytes)] có cột required."""
+    """Các (tiêu đề, dòng dữ liệu) trong files [(tên, bytes)] có một trong các cột required."""
+    wanted = " hoặc ".join(f"“{c}”" for c in required)
     for name, data in files:
         found = False
         for sheet_name, sheet in core.load_sheets(name, data).items():
-            start = next((i for i, r in enumerate(sheet.rows) if label(required) in map(label, r)), None)
+            start = next((i for i, r in enumerate(sheet.rows) if find(r, required)), None)
             if start is None:
                 if any(v is not None for r in sheet.rows for v in r):
-                    notes.append(f"Bỏ qua sheet “{sheet_name}” của {name}: không có cột “{required}”.")
+                    notes.append(f"Bỏ qua sheet “{sheet_name}” của {name}: không có cột {wanted}.")
                 continue
             found = True
             if sheet.missing_formulas:
@@ -82,15 +91,15 @@ def tables(files, required, notes):
             header = sheet.rows[start]
             yield name, header, [r + [None] * (len(header) - len(r)) for r in sheet.rows[start + 1:]]
         if not found:
-            raise ValueError(f"File “{name}” không có cột “{required}”. Kiểm tra lại đã chọn đúng file chưa.")
+            raise ValueError(f"File “{name}” không có cột {wanted}. Kiểm tra lại đã chọn đúng file chưa.")
 
 
 def read_reasons(files, use_note, notes):
     """{mã tờ khai: [lý do nguyên văn]}"""
     result = {}
-    for _, header, rows in tables(files, "Mã tờ khai", notes):
-        id_col = [label(v) for v in header].index("mã tờ khai")
-        reason_cols = [i for i, v in enumerate(header) if label(v) == "lý do hủy"]
+    for _, header, rows in tables(files, ID_NAMES, notes):
+        id_col = find(header, ID_NAMES)[0]
+        reason_cols = find(header, REASON_NAMES)
         if use_note:
             # Chỉ cột viết hoa "GHI CHÚ"; cột "Ghi chú" trong file là của biên lai
             reason_cols += [i for i, v in enumerate(header) if text(v) == "GHI CHÚ"]
@@ -106,7 +115,7 @@ def read_reasons(files, use_note, notes):
 
 def read_orders(files, notes):
     orders, repeated = [], 0
-    for name, header, rows in tables(files, "Provider Order Number", notes):
+    for name, header, rows in tables(files, ["Provider Order Number"], notes):
         names = [label(v) for v in header]
         missing = [c for c in VIFO_COLUMNS if label(c) not in names]
         if missing:
@@ -136,18 +145,18 @@ def combine(reasons):
     return reasons[0] if reasons else None
 
 
-def reconcile(vifo, pvi, qts, use_note=False):
-    """Mỗi tham số là danh sách (tên file, bytes)."""
+def reconcile(vifo, sources, use_note=False):
+    """vifo: [(tên file, bytes)]; sources: {tên nguồn: [(tên file, bytes)]}."""
     notes = []
     orders = read_orders(vifo, notes)
-    sources = {"PVI": read_reasons(pvi, use_note, notes), "QTS": read_reasons(qts, use_note, notes)}
+    sources = {name: read_reasons(files, use_note, notes) for name, files in sources.items()}
     matched, unmatched, no_reason = [], [], []
     for order in orders:
         key = code(order[2])
         if not any(key in s for s in sources.values()):
             unmatched.append(order)
             continue
-        # Cùng một lý do ở cả hai bên thì ghi một lần
+        # Cùng một lý do ở nhiều nguồn thì ghi một lần
         reasons = list(dict.fromkeys(r for s in sources.values() for r in s.get(key, [])))
         if len(reasons) > 1:
             notes.append(f"Mã tờ khai {key} có nhiều lý do khác nhau, đã ghi đủ, ngăn cách bằng dấu “;”.")
@@ -155,7 +164,7 @@ def reconcile(vifo, pvi, qts, use_note=False):
             no_reason.append(key)
         matched.append(order + [combine(reasons)])
     hits = {n: sum(code(o[2]) in s for o in orders) for n, s in sources.items()}
-    return Result(matched, unmatched, hits, {n: len(s) for n, s in sources.items()}, no_reason, notes)
+    return Result(matched, unmatched, hits, no_reason, notes)
 
 
 def export(rows):
@@ -196,7 +205,7 @@ def main():
 
     sources = read("qts-and-pvi-file")
     pvi = [f for f in sources if f[0].upper().startswith("PVI")]
-    result = reconcile(read("vifo-file"), pvi, [f for f in sources if f not in pvi])
+    result = reconcile(read("vifo-file"), {"PVI": pvi, "QTS": [f for f in sources if f not in pvi]})
     for note in result.notes:
         print("⚠️ ", note)
     print(f"Trùng: {len(result.matched)} đơn {result.hits}, không trùng: {len(result.unmatched)}")

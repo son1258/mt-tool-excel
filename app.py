@@ -17,35 +17,38 @@ def show_table(df):
                  width="stretch", hide_index=True)
 
 
+MODES = {"vifo + PVI + QTS": ["PVI", "QTS"], "vifo + PVI 1 + PVI 2": ["PVI 1", "PVI 2"]}
+
+
 def main():
     st.title("Đối soát đơn huỷ")
-    st.caption("Tìm các đơn vifo có Provider Order Number trùng với Mã tờ khai trong file PVI và QTS, "
-               "rồi lấy lý do huỷ.")
-    boxes = st.columns(3)
+    mode = st.radio("Chọn bộ file", list(MODES), horizontal=True)
+    sources = MODES[mode]
+    st.caption("Tìm các đơn vifo có Provider Order Number trùng với cột “Mã tờ khai” hoặc “Mã tờ khai PVI”, "
+               "rồi lấy lý do ở cột “Lý do hủy” hoặc “Yêu cầu xử lí”.")
     uploads = {}
-    for box, name in zip(boxes, ["vifo", "PVI", "QTS"]):
+    for box, name in zip(st.columns(3), ["vifo", *sources]):
         with box:
             uploads[name] = st.file_uploader(f"File {name}", type=["xlsx", "xlsm", "xls"],
-                                             accept_multiple_files=True, key=f"rec_{name}")
-    use_note = st.checkbox("Lấy cột “GHI CHÚ” khi cột “Lý do hủy” trống", value=False)
-    if any(f.name.upper().startswith("PVI") for f in uploads["QTS"]):
+                                             accept_multiple_files=True, key=f"rec_{mode}_{name}")
+    use_note = "QTS" in sources and st.checkbox("Lấy cột “GHI CHÚ” khi cột “Lý do hủy” trống", value=False)
+    if any(f.name.upper().startswith("PVI") for f in uploads.get("QTS", [])):
         st.warning("Ô QTS đang có file tên bắt đầu bằng “PVI”. Kiểm tra lại có tải nhầm ô không.")
-    if not uploads["vifo"] or not (uploads["PVI"] or uploads["QTS"]):
-        st.info("Tải lên file vifo và ít nhất một file PVI hoặc QTS.")
+    if not uploads["vifo"] or not any(uploads[n] for n in sources):
+        st.info(f"Tải lên file vifo và ít nhất một file {sources[0]} hoặc {sources[1]}.")
         return
 
     try:
         with st.spinner("Đang đối soát..."):
-            result = doi_soat.reconcile(
-                *([(f.name, f.getvalue()) for f in uploads[n]] for n in ("vifo", "PVI", "QTS")),
-                use_note=use_note)
+            files = {n: [(f.name, f.getvalue()) for f in group] for n, group in uploads.items()}
+            result = doi_soat.reconcile(files.pop("vifo"), files, use_note=use_note)
     except Exception as error:
         st.error(f"Không đối soát được: {error}")
         return
 
     st.subheader("Kết quả")
     figures = [("Đơn vifo", len(result.matched) + len(result.unmatched)),
-               ("Trùng với PVI", result.hits["PVI"]), ("Trùng với QTS", result.hits["QTS"]),
+               *((f"Trùng với {n}", result.hits[n]) for n in sources),
                ("Không trùng", len(result.unmatched))]
     for box, (name, value) in zip(st.columns(4), figures):
         box.metric(name, f"{value:,}")
@@ -64,7 +67,7 @@ def main():
     else:
         st.info("Không có đơn vifo nào trùng Mã tờ khai.")
     if result.unmatched:
-        with st.expander(f"{len(result.unmatched)} đơn vifo không có trong file PVI và QTS"):
+        with st.expander(f"{len(result.unmatched)} đơn vifo không có trong file {sources[0]} và {sources[1]}"):
             show_table(pd.DataFrame(result.unmatched, columns=doi_soat.HEADERS[:10], dtype=object))
 
 
